@@ -96,18 +96,26 @@ The ranking is computed **on the device** and never depends on AI. The backend o
 explanation text from the facts the app sends, and the app falls back to templates whenever it is
 unavailable.
 
+Supported providers (chosen in `backend/.env`):
+
+| Provider | Cost | Key |
+|---|---|---|
+| **Google Gemini** (default, recommended) | free tier | https://aistudio.google.com → *Get API key* (Google account, no credit card) |
+| Claude (Anthropic) | paid | `ANTHROPIC_API_KEY`, or run `ant auth login` once |
+
 ```bash
 cd backend
 npm install
-cp .env.example .env        # then put your key in .env, or use `ant auth login`
+cp .env.example .env        # put GEMINI_API_KEY=... in .env
 npm start                   # http://0.0.0.0:8787  (GET /health, POST /v1/explanations)
-npm test                    # 5 tests, no API calls
+npm test                    # 9 tests, no real API calls
+curl http://127.0.0.1:8787/health   # {"ok":true,"aiConfigured":true,"provider":"gemini",...}
 ```
 
-Credentials: the easiest option on your own computer is the Anthropic CLI sign-in, `ant auth login`
-(a browser sign-in with a Claude Console account). The server's zero-argument SDK client picks it up
-automatically. Otherwise set `ANTHROPIC_API_KEY` in `backend/.env`. **The key never goes into the
-APK.**
+**The key stays in `backend/.env` and never goes into the APK.** `.env` is git-ignored. Note that
+on Gemini's free tier, Google may use the prompts to improve its products. The app sends only place
+facts from OpenStreetMap and the route summary (place names, distances); it never sends your GPS
+location.
 
 Point the app at the backend in `local.properties` (see `local.properties.example`):
 
@@ -122,7 +130,7 @@ whether the AI service is online.
 
 ## 5. Status (honest summary)
 
-- **Built and tested.** 88 unit tests pass (plus 1 opt-in live test) and 5 backend tests pass. The full user flow was driven
+- **Built and tested.** 88 unit tests pass (plus 1 opt-in live test) and 9 backend tests pass. The full user flow was driven
   on an **Android 7.0 (API 24)** emulator and an **Android 13 (API 33)** emulator against the real
   public services, including the map, markers, bottom sheet and itinerary on API 33. Details are in
   [docs/TESTING.md](docs/TESTING.md).

@@ -1,6 +1,22 @@
 package com.example.pitstoprecommender.presentation.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,8 +31,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
@@ -48,6 +62,8 @@ import com.example.pitstoprecommender.presentation.components.CategoryChip
 import com.example.pitstoprecommender.presentation.components.HorizontalGap
 import com.example.pitstoprecommender.presentation.components.MessageCard
 import com.example.pitstoprecommender.presentation.components.MetricPill
+import com.example.pitstoprecommender.presentation.components.PopCard
+import com.example.pitstoprecommender.presentation.theme.PAISLEY_BLUE_HEX
 import com.example.pitstoprecommender.presentation.state.PlanState
 import com.example.pitstoprecommender.presentation.viewmodel.TripViewModel
 
@@ -81,7 +97,7 @@ fun RouteMapScreen(
                 add(MapMarker("destination", it.destination.point, MarkerKind.DESTINATION, DESTINATION_COLOR, "B"))
             }
             recs.forEach { r -> add(MapMarker(r.candidate.id, r.candidate.point, MarkerKind.POI, r.candidate.category.colorHex, selected = r.candidate.id == selectedId)) }
-            user?.let { add(MapMarker("me", it, MarkerKind.USER, "#1976D2")) }
+            user?.let { add(MapMarker("me", it, MarkerKind.USER, PAISLEY_BLUE_HEX)) }
         }
     }
 
@@ -99,38 +115,63 @@ fun RouteMapScreen(
                 MessageCard("No trip planned yet.", isError = false, actionLabel = "Plan trip", onAction = onPlanTrip)
                 return@Column
             }
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f))) {
+            PopCard(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.96f)) {
                 Column(Modifier.padding(12.dp)) {
-                    Text("${request.origin.name} → ${request.destination.name}", fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    Text("${request.origin.name} → ${request.destination.name}", fontWeight = FontWeight.Bold, maxLines = 1, color = MaterialTheme.colorScheme.primary)
                     Row(Modifier.padding(top = 6.dp), horizontalArrangement = HorizontalGap, verticalAlignment = Alignment.CenterVertically) {
-                        route?.let {
-                            MetricPill("distance", Format.distance(it.distanceMeters))
-                            MetricPill("duration (${request.mode.label.lowercase()})", Format.duration(it.durationSeconds))
-                        }
-                        when (val p = ui.plan) {
-                            is PlanState.Running -> {
-                                CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-                                Text(p.stage.label, style = MaterialTheme.typography.bodySmall)
+                        AnimatedVisibility(route != null, enter = fadeIn() + expandHorizontally(spring()), exit = fadeOut() + shrinkHorizontally()) {
+                            route?.let {
+                                Row(horizontalArrangement = HorizontalGap) {
+                                    MetricPill("distance", Format.distance(it.distanceMeters))
+                                    MetricPill("duration (${request.mode.label.lowercase()})", Format.duration(it.durationSeconds))
+                                }
                             }
-                            is PlanState.Success -> MetricPill("pitstops", "${p.result.recommendations.size}", emphasize = true)
-                            else -> Unit
+                        }
+                        // Animate between "working on it" and the final pitstop count.
+                        AnimatedContent(
+                            targetState = ui.plan,
+                            contentKey = { it::class },
+                            transitionSpec = { (fadeIn(spring()) + scaleIn(spring(dampingRatio = Spring.DampingRatioMediumBouncy), initialScale = 0.8f)) togetherWith fadeOut() },
+                            label = "planStatus",
+                        ) { p ->
+                            when (p) {
+                                is PlanState.Running -> Row(verticalAlignment = Alignment.CenterVertically) {
+                                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.secondary)
+                                    Text("  " + p.stage.label, style = MaterialTheme.typography.bodySmall)
+                                }
+                                is PlanState.Success -> MetricPill("pitstops", "${p.result.recommendations.size}", emphasize = true)
+                                else -> Spacer(Modifier.size(0.dp))
+                            }
                         }
                     }
                 }
             }
-            (ui.plan as? PlanState.Failed)?.let { MessageCard(it.error.userMessage, actionLabel = "Retry", onAction = vm::retry) }
-            (ui.plan as? PlanState.Success)?.result?.warnings?.firstOrNull()?.let { MessageCard(it, isError = false) }
+            val failed = ui.plan as? PlanState.Failed
+            AnimatedVisibility(failed != null, enter = fadeIn() + expandVertically(spring()), exit = fadeOut() + shrinkVertically()) {
+                failed?.let { MessageCard(it.error.userMessage, actionLabel = "Retry", onAction = vm::retry) }
+            }
+            val warning = (ui.plan as? PlanState.Success)?.result?.warnings?.firstOrNull()
+            AnimatedVisibility(warning != null, enter = fadeIn() + expandVertically(spring()), exit = fadeOut() + shrinkVertically()) {
+                warning?.let { MessageCard(it, isError = false) }
+            }
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = HorizontalGap) {
                 request.categories.forEach { c -> CategoryChip(c, c in ui.visibleCategories, onClick = { vm.toggleCategory(c) }) }
             }
         }
 
-        if (ui.plan is PlanState.Success) {
+        AnimatedVisibility(
+            ui.plan is PlanState.Success,
+            enter = fadeIn() + slideInVertically(spring(dampingRatio = Spring.DampingRatioMediumBouncy)) { it * 2 },
+            exit = fadeOut() + slideOutVertically { it * 2 },
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 28.dp),
+        ) {
             ExtendedFloatingActionButton(
                 onClick = onOpenList,
                 icon = { Icon(Icons.AutoMirrored.Filled.List, null) },
-                text = { Text("Ranked pitstops (${recs.size})") },
-                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 28.dp),
+                text = { Text("Ranked pitstops (${recs.size})", fontWeight = FontWeight.Bold) },
+                containerColor = MaterialTheme.colorScheme.secondary,
+                contentColor = MaterialTheme.colorScheme.onSecondary,
+                shape = RoundedCornerShape(16.dp),
             )
         }
     }
@@ -139,8 +180,16 @@ fun RouteMapScreen(
     if (selected != null) {
         val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         val inItinerary = selected.candidate.id in ui.itineraryIds
-        ModalBottomSheet(onDismissRequest = { selectedId = null }, sheetState = sheet) {
-            Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        ModalBottomSheet(
+            onDismissRequest = { selectedId = null },
+            sheetState = sheet,
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+        ) {
+            Column(
+                Modifier.padding(horizontal = 20.dp).padding(bottom = 32.dp)
+                    .animateContentSize(spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMediumLow)),
+                verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CategoryBadge(selected.candidate.category)
                     Spacer(Modifier.width(12.dp))
@@ -152,7 +201,11 @@ fun RouteMapScreen(
                 DetourPills(selected)
                 Text(selected.explanation, style = MaterialTheme.typography.bodyMedium)
                 Row(horizontalArrangement = HorizontalGap) {
-                    Button(onClick = { vm.toggleItinerary(selected) }) { Text(if (inItinerary) "Remove from itinerary" else "Add to itinerary") }
+                    Button(onClick = { vm.toggleItinerary(selected) }) {
+                        AnimatedContent(inItinerary, transitionSpec = { (fadeIn() + scaleIn(initialScale = 0.9f)) togetherWith fadeOut() }, label = "itineraryToggle") { added ->
+                            Text(if (added) "Remove from itinerary" else "Add to itinerary")
+                        }
+                    }
                     OutlinedButton(onClick = { val id = selected.candidate.id; selectedId = null; onOpenDetails(id) }) { Text("Details") }
                 }
             }

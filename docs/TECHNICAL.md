@@ -182,8 +182,13 @@ Results: the 25 highest-scoring places are kept.
   OSM keys go in `osmFacts`: `cuisine, opening_hours, wheelchair, brand, operator, description, …`.
   The backend (`backend/server.mjs`):
   - validates input with zod (64 KB limit, ≤15 items, strict id format), and rate-limits to 20 requests per minute per IP;
-  - calls **Claude (`claude-opus-5-5`)** with a system prompt that forbids unsupported claims, using
-    structured JSON output (`{explanations:[{id,text}]}`), low effort, and server-side fallbacks;
+  - calls the configured LLM with a system prompt that forbids unsupported claims, using structured
+    JSON output (`{explanations:[{id,text}]}`):
+    - **Google Gemini** (default, free tier, `AI_PROVIDER=gemini`): `generateContent` with
+      `responseMimeType: application/json` and a response schema. The key is sent in the
+      `x-goog-api-key` header, and there is a 25 s timeout.
+    - **Claude** (`AI_PROVIDER=anthropic`, `claude-opus-5-5`): structured output, low effort, and
+      server-side fallbacks;
   - **guards the output**: unknown ids are dropped, and texts mentioning ratings, stars or reviews
     are dropped, so that id falls back to its template.
 - The app **sanitizes again**: only known ids are accepted, and text is cut to 600 characters. Every
@@ -225,7 +230,8 @@ Both survive app restarts; this was verified on the emulator.
 | **MapLibre Native** (BSD-2) | map rendering | |
 | **Google Play services Location** | Fused Location Provider | falls back to the platform LocationManager when unavailable |
 | **Conscrypt** (Apache-2.0) | TLS 1.3 on Android 7–9 | |
-| **Anthropic Claude API** (via own backend) | explanation text only | key kept server-side; only the facts listed above are sent (no user location, only place names and route summary) |
+| **Google Gemini API** (via own backend, default) | explanation text only | free tier; key kept server-side; free-tier prompts may be used by Google to improve products, so only place facts and the route summary are sent (no user location) |
+| **Anthropic Claude API** (via own backend, optional) | explanation text only | key kept server-side; same minimal facts |
 | **Let's Encrypt ISRG Root X1/X2** (bundled in `res/raw`) | trust on Android 7.0, where these roots are missing | added via network security config, as recommended by Let's Encrypt |
 
 For production use or a large user base, the public demo instances should be replaced by self-hosted

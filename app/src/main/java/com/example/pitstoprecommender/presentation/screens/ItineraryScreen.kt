@@ -1,5 +1,7 @@
 package com.example.pitstoprecommender.presentation.screens
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -50,6 +52,7 @@ import com.example.pitstoprecommender.presentation.components.ExternalNav
 import com.example.pitstoprecommender.presentation.components.HorizontalGap
 import com.example.pitstoprecommender.presentation.components.MessageCard
 import com.example.pitstoprecommender.presentation.components.MetricPill
+import com.example.pitstoprecommender.presentation.components.PopCard
 import com.example.pitstoprecommender.presentation.viewmodel.AppViewModels
 import com.example.pitstoprecommender.presentation.viewmodel.ItineraryRouteState
 import com.example.pitstoprecommender.presentation.viewmodel.ItineraryViewModel
@@ -108,7 +111,7 @@ fun ItineraryScreen(onPlanTrip: () -> Unit, onOpenDetails: (String) -> Unit, vm:
                 }
                 itemsIndexed(ui.stops, key = { _, s -> s.id }) { index, stop ->
                     val leg = (ui.route as? ItineraryRouteState.Ready)?.summary?.route?.legs?.getOrNull(index)
-                    Card(Modifier.fillMaxWidth()) {
+                    PopCard(Modifier.fillMaxWidth().animateItem(placementSpec = spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMediumLow))) {
                         Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text("${index + 1}", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.width(28.dp))
                             CategoryBadge(stop.category)

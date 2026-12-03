@@ -25,7 +25,7 @@ PITSTOP_LIVE=1 ./gradlew :app:testDebugUnitTest --tests "*LiveIntegrationTest*" 
 | RoutingRepositoryTest | 5 | pass | GeoJSON route, NoRoute without pointless retry, fallback server, two-call detour matrix |
 | AiSanitizeTest | 2 | pass | unknown ids and blank text dropped, long text truncated, not configured |
 | **Total (app)** | **88 + 1 live** | **88 pass, 0 fail**; the live test is skipped unless `PITSTOP_LIVE=1` | |
-| backend `npm test` | 5 | **5 pass** | schema validation (bad ids, too many items, negatives), output guard (unknown ids, duplicates, "4.5 stars"), HTTP 404/400/413, `/health` |
+| backend `npm test` | 9 | **9 pass** | Gemini provider with mocked fetch (key in header, schema, parsing, 429/403/404/blocked/invalid-JSON/network mapping), schema validation (bad ids, too many items, negatives), output guard (unknown ids, duplicates, "4.5 stars"), HTTP 404/400/413, `/health` |
 
 Android Lint (`lintDebug`): **0 errors**. The remaining warnings are style only (`UseKtx`), version
 hints and one redundant label.
@@ -130,7 +130,7 @@ trip is restored), and keep the screenshots in `docs/screenshots/` ready.
   suitable for a university demo, not for production traffic.
 - **OSM data**: coverage and naming vary; opening hours are often missing; there are **no ratings
   or reviews, by design**.
-- **AI**: not exercised against the real LLM (no credential on the development machine). The
+- **AI**: not yet exercised against a real LLM (no key on the development machine). Gemini (free) and Claude are supported; add `GEMINI_API_KEY` to test it. The
   contract, validation, fallback and guards are tested.
 - **Map** needs OpenGL ES 3.0. Some old emulator images and very old phones show a notice instead.
 - **APK size** (debug about 75 MB) is inflated by MapLibre and Conscrypt native libraries for all

@@ -5,7 +5,19 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,9 +46,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -45,6 +59,10 @@ import androidx.core.graphics.toColorInt
 import com.example.pitstoprecommender.domain.model.GeoPoint
 import com.example.pitstoprecommender.domain.model.PitstopCategory
 import com.example.pitstoprecommender.domain.model.TravelMode
+import com.example.pitstoprecommender.presentation.theme.PaisleyAccent
+import com.example.pitstoprecommender.presentation.theme.PaisleyLines
+import com.example.pitstoprecommender.presentation.theme.PaisleyShadow
+import com.example.pitstoprecommender.presentation.theme.PaisleyYellow
 import java.util.Locale
 
 val PitstopCategory.icon: ImageVector
@@ -61,15 +79,25 @@ val PitstopCategory.color: Color get() = Color(colorHex.toColorInt())
 
 @Composable
 fun CategoryChip(category: PitstopCategory, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val container by animateColorAsState(if (selected) category.color else MaterialTheme.colorScheme.surface, spring(stiffness = Spring.StiffnessMediumLow), label = "chipContainer")
     FilterChip(
         selected = selected,
         onClick = onClick,
-        label = { Text(category.label) },
-        leadingIcon = { Icon(category.icon, contentDescription = null, tint = if (selected) Color.White else category.color, modifier = Modifier.size(18.dp)) },
+        label = { Text(category.label, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium) },
+        leadingIcon = { Icon(category.icon, contentDescription = null, tint = if (selected) PaisleyLines else category.color, modifier = Modifier.size(18.dp)) },
+        shape = RoundedCornerShape(16.dp),
         colors = FilterChipDefaults.filterChipColors(
-            selectedContainerColor = category.color,
-            selectedLabelColor = Color.White,
+            containerColor = container,
+            selectedContainerColor = container,
+            labelColor = MaterialTheme.colorScheme.onSurface,
+            selectedLabelColor = PaisleyLines,
         ),
+        border = FilterChipDefaults.filterChipBorder(
+            enabled = true, selected = selected,
+            borderColor = PaisleyShadow.copy(alpha = 0.55f), selectedBorderColor = PaisleyShadow,
+            borderWidth = 1.5.dp, selectedBorderWidth = 2.dp,
+        ),
+        elevation = FilterChipDefaults.filterChipElevation(elevation = 1.dp),
         modifier = modifier,
     )
 }
@@ -77,22 +105,52 @@ fun CategoryChip(category: PitstopCategory, selected: Boolean, onClick: () -> Un
 @Composable
 fun CategoryBadge(category: PitstopCategory) {
     Box(
-        modifier = Modifier.size(36.dp).clip(CircleShape).background(category.color),
+        modifier = Modifier
+            .size(38.dp)
+            .shadow(4.dp, CircleShape, ambientColor = PaisleyShadow, spotColor = PaisleyShadow)
+            .clip(CircleShape)
+            .background(category.color)
+            .border(2.dp, PaisleyLines, CircleShape),
         contentAlignment = Alignment.Center,
-    ) { Icon(category.icon, contentDescription = category.label, tint = Color.White, modifier = Modifier.size(20.dp)) }
+    ) { Icon(category.icon, contentDescription = category.label, tint = PaisleyLines, modifier = Modifier.size(20.dp)) }
 }
 
 @Composable
 fun MetricPill(label: String, value: String, modifier: Modifier = Modifier, emphasize: Boolean = false) {
+    val shape = RoundedCornerShape(16.dp)
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (emphasize) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+            .clip(shape)
+            .background(if (emphasize) PaisleyYellow else MaterialTheme.colorScheme.surfaceVariant)
+            .border(1.5.dp, if (emphasize) PaisleyShadow else PaisleyShadow.copy(alpha = 0.35f), shape)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
     ) {
-        Text(value, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-        Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        AnimatedContent(value, transitionSpec = { (fadeIn() + slideInVertically { it / 2 }) togetherWith fadeOut() }, label = "metric") { v ->
+            Text(v, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.ExtraBold, color = if (emphasize) Color(0xFF3A2E00) else MaterialTheme.colorScheme.onSurface)
+        }
+        Text(label, style = MaterialTheme.typography.labelSmall, color = if (emphasize) PaisleyShadow else MaterialTheme.colorScheme.onSurfaceVariant)
     }
+}
+
+/**
+ * Card with the manga "pop" look: 16dp corners, a bold ink outline and a coloured drop shadow.
+ * Content size changes animate with a spring.
+ */
+@Composable
+fun PopCard(
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLowest,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val shape = RoundedCornerShape(16.dp)
+    val m = modifier
+        .shadow(8.dp, shape, ambientColor = PaisleyAccent, spotColor = PaisleyShadow)
+        .animateContentSize(spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMediumLow))
+    val colors = CardDefaults.cardColors(containerColor = containerColor)
+    val border = BorderStroke(2.dp, PaisleyShadow)
+    if (onClick != null) Card(onClick = onClick, modifier = m, shape = shape, colors = colors, border = border, content = content)
+    else Card(modifier = m, shape = shape, colors = colors, border = border, content = content)
 }
 
 @Composable
@@ -105,6 +163,8 @@ fun MessageCard(
 ) {
     Card(
         modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
         colors = CardDefaults.cardColors(
             containerColor = if (isError) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.secondaryContainer,
         ),

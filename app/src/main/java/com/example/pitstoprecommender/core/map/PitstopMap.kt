@@ -27,6 +27,10 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.pitstoprecommender.domain.model.GeoPoint
+import com.example.pitstoprecommender.presentation.theme.PAISLEY_ACCENT_HEX
+import com.example.pitstoprecommender.presentation.theme.PAISLEY_BLUE_HEX
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.maplibre.android.camera.CameraPosition
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
@@ -140,7 +144,17 @@ private fun PitstopMapImpl(
         mapView.getMapAsync { m ->
             map = m
             m.cameraPosition = CameraPosition.Builder().target(LatLng(-2.5, 118.0)).zoom(3.5).build()
-            m.uiSettings.isRotateGesturesEnabled = false
+            m.uiSettings.apply {
+                // Google-Maps-style interaction: two-finger rotate, two-finger vertical drag to tilt (3D),
+                // pinch to zoom, drag to pan; the compass appears once the map is rotated/tilted and
+                // tapping it resets north-up.
+                isRotateGesturesEnabled = true
+                isTiltGesturesEnabled = true
+                isZoomGesturesEnabled = true
+                isScrollGesturesEnabled = true
+                isCompassEnabled = true
+                setCompassFadeFacingNorth(true)
+            }
             m.setStyle(Style.Builder().fromUri(STYLE_URL)) { s ->
                 installLayers(s)
                 style = s
@@ -155,14 +169,27 @@ private fun PitstopMapImpl(
         }
     }
 
-    // Data updates.
-    LaunchedEffect(style, route, markers) {
+    // Data updates. Route and markers are pushed separately, and only when their content actually
+    // changed since the last push to this style: selecting a marker no longer re-uploads a route of
+    // thousands of points, and a recomposition with equal data does no map work at all. GeoJSON is
+    // built off the main thread so a long route doesn't drop frames.
+    val applied = remember { AppliedData() }
+    LaunchedEffect(style, route) {
         val s = style ?: return@LaunchedEffect
-        s.getSourceAs<GeoJsonSource>(SRC_ROUTE)?.setGeoJson(
+        if (applied.style === s && applied.route == route) return@LaunchedEffect
+        val fc = withContext(Dispatchers.Default) {
             if (route.size >= 2) FeatureCollection.fromFeature(Feature.fromGeometry(LineString.fromLngLats(route.map { Point.fromLngLat(it.lon, it.lat) })))
-            else FeatureCollection.fromFeatures(emptyList()),
-        )
-        s.getSourceAs<GeoJsonSource>(SRC_MARKERS)?.setGeoJson(FeatureCollection.fromFeatures(markers.map { it.toFeature() }))
+            else FeatureCollection.fromFeatures(emptyList())
+        }
+        s.getSourceAs<GeoJsonSource>(SRC_ROUTE)?.setGeoJson(fc)
+        applied.bind(s); applied.route = route
+    }
+    LaunchedEffect(style, markers) {
+        val s = style ?: return@LaunchedEffect
+        if (applied.style === s && applied.markers == markers) return@LaunchedEffect
+        val fc = withContext(Dispatchers.Default) { FeatureCollection.fromFeatures(markers.map { it.toFeature() }) }
+        s.getSourceAs<GeoJsonSource>(SRC_MARKERS)?.setGeoJson(fc)
+        applied.bind(s); applied.markers = markers
     }
 
     // Camera fit.
@@ -176,6 +203,8 @@ private fun PitstopMapImpl(
     LaunchedEffect(map, focus) {
         val m = map ?: return@LaunchedEffect
         val f = focus ?: return@LaunchedEffect
+        val t = m.cameraPosition.target
+        if (t != null && t.latitude == f.lat && t.longitude == f.lon) return@LaunchedEffect // already there
         m.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(f.lat, f.lon), maxOf(m.cameraPosition.zoom, 14.0)), 600)
     }
 
@@ -190,6 +219,14 @@ private fun PitstopMapImpl(
             style = MaterialTheme.typography.labelSmall,
         )
     }
+}
+
+/** What was last pushed to the map's sources (reset when the style is replaced). */
+private class AppliedData {
+    var style: Style? = null
+    var route: List<GeoPoint>? = null
+    var markers: List<MapMarker>? = null
+    fun bind(s: Style) { if (style !== s) { style = s; route = null; markers = null } }
 }
 
 private fun fitCamera(m: MapLibreMap, pts: List<GeoPoint>, paddingPx: Int) {
@@ -226,7 +263,7 @@ private fun installLayers(s: Style) {
     )
     s.addLayer(
         LineLayer("route-line", SRC_ROUTE).withProperties(
-            PropertyFactory.lineColor("#1E88E5"), PropertyFactory.lineWidth(5f),
+            PropertyFactory.lineColor(PAISLEY_ACCENT_HEX), PropertyFactory.lineWidth(5f),
             PropertyFactory.lineCap(Property.LINE_CAP_ROUND), PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND),
         ),
     )
@@ -241,7 +278,7 @@ private fun installLayers(s: Style) {
     )
     s.addLayer(
         CircleLayer(LAYER_USER, SRC_MARKERS).withProperties(
-            PropertyFactory.circleColor("#1976D2"), PropertyFactory.circleRadius(8f),
+            PropertyFactory.circleColor(PAISLEY_BLUE_HEX), PropertyFactory.circleRadius(8f),
             PropertyFactory.circleStrokeColor("#FFFFFF"), PropertyFactory.circleStrokeWidth(3f),
         ).withFilter(Expression.eq(kind, Expression.literal(MarkerKind.USER.name))),
     )

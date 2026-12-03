@@ -6,6 +6,13 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -30,7 +37,6 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.TripOrigin
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -43,10 +49,15 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -62,6 +73,7 @@ import com.example.pitstoprecommender.domain.model.PitstopCategory
 import com.example.pitstoprecommender.domain.model.TravelMode
 import com.example.pitstoprecommender.presentation.components.CategoryChip
 import com.example.pitstoprecommender.presentation.components.MessageCard
+import com.example.pitstoprecommender.presentation.components.PopCard
 import com.example.pitstoprecommender.presentation.components.SectionTitle
 import com.example.pitstoprecommender.presentation.viewmodel.AppViewModels
 import com.example.pitstoprecommender.presentation.viewmodel.FieldState
@@ -148,10 +160,18 @@ fun PlannerScreen(onPlanned: () -> Unit, vm: PlannerViewModel = viewModel(factor
                 PitstopCategory.entries.forEach { c -> CategoryChip(c, c in ui.categories, onClick = { vm.toggleCategory(c) }) }
             }
 
-            SectionTitle("Maximum extra distance: ${String.format(Locale.US, "%.1f", ui.maxKm)} km")
-            Slider(value = ui.maxKm.toFloat(), onValueChange = { vm.setMaxKm((it * 2).roundToInt() / 2.0) }, valueRange = 0.5f..30f)
-            SectionTitle("Maximum extra time: ${ui.maxMin} min")
-            Slider(value = ui.maxMin.toFloat(), onValueChange = { vm.setMaxMin(it.roundToInt()) }, valueRange = 2f..90f)
+            LimitSlider(
+                value = ui.maxKm.toFloat(), valueRange = 0.5f..30f,
+                snap = { (it * 2).roundToInt() / 2f },
+                title = { "Maximum extra distance: ${String.format(Locale.US, "%.1f", it)} km" },
+                onCommit = { vm.setMaxKm(it.toDouble()) },
+            )
+            LimitSlider(
+                value = ui.maxMin.toFloat(), valueRange = 2f..90f,
+                snap = { it.roundToInt().toFloat() },
+                title = { "Maximum extra time: ${it.roundToInt()} min" },
+                onCommit = { vm.setMaxMin(it.roundToInt()) },
+            )
 
             ui.validationError?.let { MessageCard(it) }
             Button(
@@ -164,6 +184,38 @@ fun PlannerScreen(onPlanned: () -> Unit, vm: PlannerViewModel = viewModel(factor
             )
             Spacer(Modifier.height(16.dp))
         }
+    }
+}
+
+/**
+ * A slider whose drag state lives here, not in the ViewModel: while dragging, only this small
+ * composable recomposes (title + slider) instead of the whole Planner screen, so the thumb follows
+ * the finger at full frame rate. The value is committed to the ViewModel when the drag ends (and
+ * on taps, which also end with onValueChangeFinished).
+ */
+@Composable
+private fun LimitSlider(
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    snap: (Float) -> Float,
+    title: (Float) -> String,
+    onCommit: (Float) -> Unit,
+) {
+    var local by remember(value) { mutableFloatStateOf(value) }
+    val commit by rememberUpdatedState(onCommit)
+    Column {
+        SectionTitle(title(local))
+        Slider(
+            value = local,
+            onValueChange = { local = snap(it) },
+            onValueChangeFinished = { commit(local) },
+            valueRange = valueRange,
+            colors = SliderDefaults.colors(
+                thumbColor = MaterialTheme.colorScheme.secondary,
+                activeTrackColor = MaterialTheme.colorScheme.primary,
+                inactiveTrackColor = MaterialTheme.colorScheme.surfaceVariant,
+            ),
+        )
     }
 }
 
@@ -198,8 +250,12 @@ private fun LocationInput(
             keyboardActions = KeyboardActions(onSearch = { onSearch() }),
             modifier = Modifier.fillMaxWidth(),
         )
-        if (state.results.isNotEmpty()) {
-            Card(Modifier.fillMaxWidth()) {
+        AnimatedVisibility(
+            state.results.isNotEmpty(),
+            enter = fadeIn() + expandVertically(spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessMediumLow)),
+            exit = fadeOut() + shrinkVertically(),
+        ) {
+            PopCard(Modifier.fillMaxWidth()) {
                 state.results.forEach { r ->
                     Row(
                         Modifier.fillMaxWidth().clickable { onPick(r) }.padding(12.dp),

@@ -1,0 +1,17 @@
+{
+  "name": "pitstop-ai-backend",
+  "version": "1.0.0",
+  "private": true,
+  "description": "AI explanation service for the Pitstop Recommender Android app. Holds the LLM API key so the app never does.",
+  "type": "module",
+  "main": "server.mjs",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env server.mjs",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.16.0",
+    "zod": "^4.1.0"
+  }
+}

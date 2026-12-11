@@ -1,0 +1,9 @@
+# Copy these lines into local.properties (which Android Studio creates and git ignores).
+# sdk.dir is written by Android Studio automatically.
+
+# Optional: URL of the AI explanation backend (backend/server.mjs). Leave unset to use rule-based
+# explanations only. It is NOT a secret: the LLM API key lives only on the backend.
+#   Emulator:         http://10.0.2.2:8787
+#   Physical device:  http://127.0.0.1:8787  (after `adb reverse tcp:8787 tcp:8787`)
+#   Deployed backend: https://your-backend.example.com
+pitstop.aiBaseUrl=http://10.0.2.2:8787

@@ -1,12 +1,14 @@
 # Testing report
 
-Test date: 3–4 December 2026. Everything below was run, not assumed.
+Automated tests were last run on 11 December 2026. The live and device runs (§1 *Live integration
+run*, §2, §3) date from 3–4 December 2026, **before** place search moved from Overpass to Geoapify
+and before the interface redesign and speedometer. They have not been repeated.
 
 ## 1. Automated tests
 
 ```bash
 ./gradlew :app:testDebugUnitTest            # Android app, JVM unit tests
-cd backend && npm test                      # AI backend
+cd backend && npm test                      # backend
 PITSTOP_LIVE=1 ./gradlew :app:testDebugUnitTest --tests "*LiveIntegrationTest*" --rerun   # opt-in, hits real services
 ```
 
@@ -14,21 +16,25 @@ PITSTOP_LIVE=1 ./gradlew :app:testDebugUnitTest --tests "*LiveIntegrationTest*" 
 |---|:-:|---|---|
 | GeoUtilsTest | 11 | pass | haversine, polyline length, point→polyline projection, Douglas–Peucker, coordinate validation |
 | DetourCalculatorTest | 4 | pass | via − direct, clamp at 0, distance-to-route ≠ detour, route fraction |
-| CategoryClassifierTest | 5 | pass | tag → category, unnamed rules, Overpass filters only for selected categories |
-| CandidateFilterTest | 9 | pass | limits, categories, names, **pre-selection spreads along the route** |
-| RecommendationScorerTest | 8 | pass | weights sum to 1, smaller detour wins, position peaks mid-trip, **mid-trip stop beats a zero-detour stop at the trip end** |
-| ExplanationTemplateTest | 4 | pass | uses only real facts, says "estimated", states missing data, natural wording for ~0 detour |
+| CategoryClassifierTest | 7 | pass | tag → category, unnamed rules, filters for selected categories |
+| CandidateFilterTest | 9 | pass | limits, categories, names, pre-selection spreads along the route |
+| RecommendationScorerTest | 11 | pass | weights, detour, route position, affordability |
+| ExplanationTemplateTest | 4 | pass | uses only real facts, says "estimated", states missing data |
 | UserPreferencesTest | 4 | pass | sanitizing out-of-range and non-finite values |
-| ItineraryCalculatorTest | 7 | pass | order along route, move and remove, waypoints, backtracking, totals and extras |
-| RecommendPitstopsUseCaseTest | 15 | pass | happy path and **failure scenarios**: no route, no internet, Overpass timeout, partial POI failure, no POIs, routing-table failure → estimates, unreachable stop, AI down → templates, AI ids filtered, AI not configured, limits too tight, invalid input |
-| PoiRepositoryTest | 14 | pass | parsing (centres, duplicates, HTML error page, timeout remark), **mirror failover**, second round, sticky mirror, per-category partial failure, overall time budget, exact-match query |
-| RoutingRepositoryTest | 5 | pass | GeoJSON route, NoRoute without pointless retry, fallback server, two-call detour matrix |
-| AiSanitizeTest | 2 | pass | unknown ids and blank text dropped, long text truncated, not configured |
-| **Total (app)** | **88 + 1 live** | **88 pass, 0 fail**; the live test is skipped unless `PITSTOP_LIVE=1` | |
-| backend `npm test` | 9 | **9 pass** | Gemini provider with mocked fetch (key in header, schema, parsing, 429/403/404/blocked/invalid-JSON/network mapping), schema validation (bad ids, too many items, negatives), output guard (unknown ids, duplicates, "4.5 stars"), HTTP 404/400/413, `/health` |
+| ItineraryCalculatorTest | 7 | pass | order along route, move and remove, waypoints, totals and extras |
+| RecommendPitstopsUseCaseTest | 15 | pass | happy path and failure scenarios |
+| PoiRepositoryTest | 18 | pass | the Overpass repository (no longer used by the app) |
+| RoutingRepositoryTest | 5 | pass | GeoJSON route, NoRoute, fallback server, detour matrix |
+| AiSanitizeTest | 2 | pass | unknown ids and blank text dropped, long text truncated |
+| **Total (app)** | **97 + 1 live** | **97 pass, 0 fail**; the live test is skipped unless `PITSTOP_LIVE=1` | |
+| backend `npm test` | 9 | **8 pass, 1 fail** | Gemini provider with mocked fetch, schema validation, output guard, HTTP errors, `/health` |
 
-Android Lint (`lintDebug`): **0 errors**. The remaining warnings are style only (`UseKtx`), version
-hints and one redundant label.
+The failing backend test is *rejects bad ids, too many items, negative numbers*: the id format check
+in `server.mjs` is commented out so that Geoapify ids pass, but the test still expects `"drop table"`
+to be rejected.
+
+Not covered by automated tests: the Geoapify repository, `/v1/places`, `/v1/autocomplete` and the
+speedometer.
 
 ### Live integration run (real OSRM, Overpass and Nominatim, JVM)
 
@@ -49,7 +55,7 @@ categories Rest, Food and Scenic:
   (schema valid), answered `503 AI service credentials are not configured`, and the app showed
   "AI explanations unavailable… using rule-based explanations".
 
-## 2. Device testing (real APK, real public services)
+## 2. Device testing (earlier version, 3–4 December)
 
 The debug APK was installed and driven through the UI (adb + uiautomator) on two emulators.
 Screenshots are in [`screenshots/`](screenshots/).
@@ -70,8 +76,7 @@ Screenshots are in [`screenshots/`](screenshots/).
 | Persistence across restart (onboarding done, last trip, itinerary) | ✅ | ✅ |
 | Crashes during the final runs | **0** | **0** |
 
-**Physical device: not tested.** No phone was connected during development. The emulator runs
-cover the same code paths. The physical-device steps are in the README §3.
+No physical-device run is recorded. The physical-device steps are in the README §5.
 
 ## 3. Bugs found by testing and fixed
 
@@ -91,51 +96,43 @@ cover the same code paths. The physical-device steps are in the README §3.
 
 | Scenario | How | Expected |
 |---|---|---|
-| Permission denied | Onboarding → *Allow* → *Deny* | planner shows "Location permission denied…" + *Settings*; typed origin works |
+| Permission denied | Onboarding → *Allow* → *Deny*, then *Use current location* and deny | planner shows "Location permission denied…" + *Settings*; typed origin works |
 | Location off | turn off location, tap *Use current location* | "Location services are turned off" + *Turn on* |
 | No internet | airplane mode, plan a trip | "No Internet connection…" + *Retry* |
 | No route | Walking, Jakarta → an island destination | "No route could be found… for the selected travel mode" |
-| No AI | backend not running or no key | warning card + "Rule-based explanation" labels; ranking unchanged |
+| No backend | stop the backend, plan a trip | the pitstop search fails with an error |
+| No AI | backend running without an AI key | warning + rule-based explanations; ranking unchanged |
 | Tight limits | max extra 0.5 km / 2 min | empty state that suggests raising limits |
 
 ## 5. Demo scenario (about 5 minutes)
 
-1. **Onboarding**: read the one-line problem statement and point to the location rationale. Tap
-   *Allow location & continue*.
-2. **Planner**: *Use current location* (emulator location set to Monas, Jakarta) shows the
-   accuracy. Search "Gedung Sate" and pick it. Mode Car. Categories Rest, Food and Scenic. Max
-   5 km / 15 min.
-3. **Plan trip**: narrate the stages (route → searching along the route → measuring detours →
-   ranking → explaining).
-4. **Route map**: the real route; markers coloured by category. Tap a mid-route marker to open the
-   bottom sheet: "+260 m, +2 min, 43 % into trip".
-5. **Pitstops**: #1 is a mid-trip stop with almost zero detour. Explain the score
-   (35 % detour, 30 % position, 20 % preference, 15 % data completeness) and the label
-   "Rule-based / AI explanation".
-6. **Details**: "measured on the road network: trip via this stop is 170 km / 2 h 8 min". Point
-   out that no ratings are shown because none are invented.
-7. **Itinerary**: add 2 stops, then *Order along route*. Show the totals and the "added by stops"
-   cost. Then *Start navigation (external app)*.
-8. **Settings**: preferred categories change the ranking; the AI status shows that ranking never
-   depends on AI.
+Before presenting, start the backend (`start-backend.bat`) with a Geoapify key.
 
-Backup: public Overpass can take 1–2 minutes. Plan the demo trip once before presenting (the last
-trip is restored), and keep the screenshots in `docs/screenshots/` ready.
+1. **Onboarding**: read the problem statement and point to the location rationale. Tap
+   *Allow location & continue*.
+2. **Plan**: *Use current location* (emulator location set to Monas, Jakarta). Type "Gedung Sate"
+   and pick a suggestion; show the map picker too. Mode Car. Categories Food, Attraction, Travel
+   facility and Minimarket (Rest area and Photo spot return nothing yet). Max 5 km / 15 min.
+3. **Plan trip & find pitstops**: narrate the stages (route → search → detours → ranking →
+   explaining).
+4. **Maps**: the real route and coloured markers. Filter by category, open the pitstop list.
+5. **Details**: detour impact, *Why this pitstop*, and the score breakdown. Point out that no
+   ratings are shown because none are invented.
+6. **Itinerary**: add 2 stops, *Order along route*, show the totals, then
+   *Start navigation (external app)*.
+7. **Speedometer**: speed, G-force and compass (best on a physical phone).
+8. **Settings**: default travel mode and preferred categories, which change the ranking.
 
 ## 6. Known limitations
 
-- **Speed**: a long route takes about 40–120 s, mostly in the shared Overpass instances. One
-  category can time out; this is shown as a partial-result warning.
-- **Public services**: OSRM demo servers and Overpass are free, shared and rate-limited. They are
-  suitable for a university demo, not for production traffic.
-- **OSM data**: coverage and naming vary; opening hours are often missing; there are **no ratings
-  or reviews, by design**.
-- **AI**: not yet exercised against a real LLM (no key on the development machine). Gemini (free) and Claude are supported; add `GEMINI_API_KEY` to test it. The
-  contract, validation, fallback and guards are tested.
-- **Map** needs OpenGL ES 3.0. Some old emulator images and very old phones show a notice instead.
-- **APK size** (debug about 75 MB) is inflated by MapLibre and Conscrypt native libraries for all
-  ABIs. Use App Bundles or ABI splits for release.
+- **Backend required** for finding pitstops.
+- **Rest area** and **Photo spot** return no results: no Geoapify category is mapped yet.
+- **Place detail is thin**: Geoapify results carry no opening hours, contacts or other OSM tags.
+- **At most 100 places** are fetched per search, across all selected categories.
+- **Suggestions** are limited to Indonesia.
+- **Public services**: OSRM demo servers, Nominatim and the Geoapify free tier are rate-limited.
+  They suit a university demo, not production traffic.
+- **Map** needs OpenGL ES 3.0.
+- **Speedometer** depends on the sensors of the device; the speed unit is km/h only.
 - **Not implemented**: turn-by-turn navigation (handed to an external app, on purpose), offline
-  maps, live re-ranking while driving, and a physical-device test run.
-- `maps.mail.ru` (one Overpass mirror) uses a HARICA root CA that older Android versions do not
-  trust; it is simply skipped in failover.
+  maps, and live re-ranking while driving.

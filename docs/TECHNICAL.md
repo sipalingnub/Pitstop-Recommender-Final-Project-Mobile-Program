@@ -8,13 +8,13 @@ All numbers below are the values in the code; the main files are named in each s
 
 ```
 ROUTING ──► SEARCHING ──► DETOURS ──► RANKING ──► EXPLAINING
- OSRM        Overpass      OSRM table   on-device    AI backend
- route O→D   corridor POIs  O→P, P→D    score        (optional) or templates
+ OSRM        Geoapify      OSRM table   on-device    AI backend
+ route O→D   via backend   O→P, P→D     score        (optional) or templates
 ```
 
 1. **Route**: OSRM computes the road route O→D (geometry, distance, duration).
-2. **Corridor search**: the route is simplified to ≤120 points, and Overpass returns OSM places
-   within the corridor around it.
+2. **Corridor search**: the route is simplified to ≤120 points, and the backend asks Geoapify
+   Places for places within the corridor around it.
 3. **Filter + pre-select**: places are classified into categories, unusable ones are rejected, and
    up to 12 per category are chosen, spread over the length of the route.
 4. **Detour**: the OSRM table API measures O→P and P→D for every chosen place on the road network.
@@ -40,6 +40,19 @@ rotation or a tab switch does not restart a search.
 - While a map is visible, a lifecycle-aware `callbackFlow` of location updates shows *you are here*.
   It stops when the screen stops.
 
+### Speedometer (`presentation/screens/SpeedometerScreen.kt`)
+
+A separate screen, opened from the bottom bar. All listeners are removed when it closes.
+
+| Indicator | Source |
+|---|---|
+| Speed (0–180 km/h gauge) | `LocationManager` GPS updates every 500 ms; the fix's speed, or distance / time between two fixes |
+| G-force | linear acceleration sensor; falls back to the accelerometer with a low-pass gravity filter |
+| Compass heading | magnetometer + accelerometer |
+| Turn rate (°/s) | gyroscope |
+
+A missing sensor is reported on screen.
+
 ## 3. Digital map (`core/map/PitstopMap.kt`)
 
 - **MapLibre Native 13.8** (OpenGL ES build) with the **OpenFreeMap "liberty"** vector style
@@ -49,6 +62,8 @@ rotation or a tab switch does not restart a search.
   Marker taps use `queryRenderedFeatures`, which opens the bottom sheet on the *Route map* screen.
 - The camera fits the route bounds, or focuses on one place on the details screen.
 - The OSM attribution is always visible.
+- The origin or destination can also be picked on the map (`core/map/LocationPickerMap.kt`): the
+  map moves under a fixed centre pin, and the point is reverse-geocoded.
 - `MapView` is hosted in Compose via `AndroidView`, and its lifecycle is forwarded from the
   `LifecycleOwner`.
 - **Renderer choice (found in testing):** the default MapLibre 13 artifact renders with **Vulkan**
@@ -73,39 +88,44 @@ rotation or a tab switch does not restart a search.
   for its sockets, while keeping the platform trust manager so the network security config still
   applies (`core/network/NetworkModule.kt`).
 
-## 5. Corridor POI discovery (`data/repository/PoiRepositoryImpl.kt`)
+## 5. Corridor POI discovery (`data/repository/PlacesPoiRepositoryImpl.kt`)
 
 - **Corridor half-width** = `maxExtraKm × 1000 / 2.8`, clamped to **250–2 500 m**. A place
   further than this from the route cannot fit the user's extra-distance limit (going there and back
   needs ≥ 2 × the distance, times a road factor of about 1.4).
 - The route is simplified with **Douglas–Peucker** down to **≤120 points**
   (`GeoUtils.simplifyToMaxPoints`).
-- The **Overpass QL** query uses `nwr[tag](around:R, lat1,lon1, …)` per OSM key: an exact match
-  for single values (measured about 3× faster) and a regex for several values. Output is
-  `out center tags 400`.
-- **One query per category, at most 2 concurrent.** Measured against public instances: a single
-  combined query costs the *sum* of its statements (45–55 s), while parallel per-category queries
-  cost roughly the slowest one.
-- **Mirrors**: overpass-api.de → overpass.openstreetmap.fr → private.coffee → maps.mail.ru →
-  kumi.systems. The search is "sticky" to the mirror that answered last, runs 2 rounds with
-  exponential back-off, and treats 429/502/503/504 as retryable.
-- **Overall budget** of 90 s. A category that fails or runs out of time becomes a **partial-result
-  warning** ("Couldn't load Scenic viewpoint… other categories are shown"). The search fails
-  completely only if *every* category fails.
-- Results are **deduplicated** by id and by same name and category within 80 m (e.g. a node and a
-  building for the same place).
+- The app sends **one request** for all selected categories to `POST /v1/places` on the backend,
+  with the polyline, the buffer and a limit of **100 places**. The backend validates it, adds the
+  Geoapify key and calls Geoapify Places (20 s timeout).
+- Results are **deduplicated** by id and by same name and category within 80 m.
+- Geoapify does not return OSM tags. Only the food type (restaurant, cafe, fast food, food court)
+  is kept, for the affordability estimate.
 
-### Categories (`domain/recommendation/CategoryClassifier.kt`)
+### Categories
 
-| Category | OSM tags (examples) | Notes |
-|---|---|---|
-| Rest area | `highway=rest_area\|services`, `tourism=picnic_site`, `leisure=park` | parks must have a name |
-| Food & drink | `amenity=restaurant\|cafe\|fast_food\|food_court` | must have a name |
-| Scenic viewpoint | `tourism=viewpoint`, `waterway=waterfall` | waterfalls must have a name |
-| Photo spot | `tourism=artwork`, `historic=monument\|memorial`, `man_made=lighthouse` | artwork, monuments and memorials must have a name |
-| Attraction | `tourism=attraction\|museum\|theme_park\|zoo\|gallery`, `historic=castle\|ruins\|archaeological_site` | must have a name |
-| Travel facility | `amenity=fuel\|charging_station\|toilets` | |
-| Minimarket | `shop=convenience` + `brand=Indomaret\|Alfamart\|Alfamidi` | only these brands; Geoapify: `commercial.convenience`, filtered by name |
+| Category | Geoapify keys |
+|---|---|
+| Food & drink | `catering.restaurant`, `catering.fast_food`, `catering.food_court`, `catering.cafe` |
+| Scenic viewpoint | `tourism.attraction.viewpoint` |
+| Attraction | `tourism.attraction`, `tourism.sights` |
+| Travel facility | `service.vehicle.fuel`, `service.vehicle.charging_station` |
+| Minimarket | `commercial.convenience`, only names containing Indomaret, Alfamart or Alfamidi |
+| Rest area | *not mapped yet: returns no results* |
+| Photo spot | *not mapped yet: returns no results* |
+
+`data/repository/PoiRepositoryImpl.kt` (direct Overpass search) and the OSM tag rules in
+`domain/recommendation/CategoryClassifier.kt` remain in the code and are tested, but the app no
+longer queries Overpass.
+
+### Place search and suggestions (`data/repository/GeocodingRepositoryImpl.kt`)
+
+- **Type-ahead**: from 3 characters, 350 ms after the last keystroke, the app calls
+  `GET /v1/autocomplete` (Geoapify, restricted to Indonesia, up to 6 results). Destination
+  suggestions are biased toward the origin.
+- **Search button** and **reverse geocoding**: Nominatim, throttled to one request per 1.1 s.
+- If no backend URL is configured, type-ahead falls back to Nominatim. Nominatim's usage policy
+  forbids autocomplete, so a backend URL should be configured.
 
 ## 6. Detour calculation (`domain/recommendation/DetourCalculator.kt`)
 
@@ -146,6 +166,9 @@ Places are rejected if:
 Being outside the corridor and being a duplicate are handled earlier, in the corridor query and in
 deduplication.
 
+Because Geoapify results carry no OSM detail tags, the metadata quality term (Q) is currently 0 for
+them, and ranking is driven by detour, route position, category preference and affordability.
+
 **Pre-selection**: the route is split into **6 sections**, and places are picked round-robin
 through the sections, nearest to the route first, **12 per category**. Without this, dense cities
 at both ends of a trip took every slot (seen in testing).
@@ -172,7 +195,8 @@ departure is rarely useful. Category preference and data quality break ties. Aff
 was added later; the original four weights (0.35/0.20/0.15/0.30) were scaled by 0.9 so their
 balance is unchanged. **No ratings,
 reviews, popularity or opening status are used or invented.** OSM has none of these reliably, and
-only tag *presence* is scored. The full breakdown is shown on the Place details screen.
+only tag *presence* is scored. The Place details screen shows the detour, category, information and
+route components.
 
 Results: the 25 highest-scoring places are kept.
 
@@ -183,33 +207,34 @@ Results: the 25 highest-scoring places are kept.
   - the measured or estimated extra cost, or "practically on your way" below 100 m and 60 s;
   - OSM cuisine, opening hours ("verify before going") and wheelchair access;
   - a "limited details" note when OSM has little data.
-- **AI** (optional): the top ≤12 items are sent to the backend with only these facts. Allow-listed
+- **AI** (optional): the top ≤6 items are sent to the backend with only these facts. Allow-listed
   OSM keys go in `osmFacts`: `cuisine, opening_hours, wheelchair, brand, operator, description, …`.
   The backend (`backend/server.mjs`):
-  - validates input with zod (64 KB limit, ≤15 items, strict id format), and rate-limits to 20 requests per minute per IP;
+  - validates input with zod (64 KB limit, ≤15 items, id up to 160 characters), and rate-limits to 20 requests per minute per IP (60 for suggestions);
+  - explains at most `AI_MAX_ITEMS` (6) places and caches successful answers in memory for 6 hours;
   - calls the configured LLM with a system prompt that forbids unsupported claims, using structured
     JSON output (`{explanations:[{id,text}]}`):
     - **Google Gemini** (default, free tier, `AI_PROVIDER=gemini`): `generateContent` with
       `responseMimeType: application/json` and a response schema. The key is sent in the
-      `x-goog-api-key` header, and there is a 25 s timeout.
+      `x-goog-api-key` header, the default model is `gemini-2.5-flash`, and there is a 15 s timeout.
     - **Claude** (`AI_PROVIDER=anthropic`, `claude-opus-5-5`): structured output, low effort, and
       server-side fallbacks;
   - **guards the output**: unknown ids are dropped, and texts mentioning ratings, stars or reviews
     are dropped, so that id falls back to its template.
 - The app **sanitizes again**: only known ids are accepted, and text is cut to 600 characters. Every
   card shows its source: "AI explanation" or "Rule-based explanation".
-- **The API key exists only on the backend.** The APK contains just the backend URL.
+- **API keys exist only on the backend.** The APK contains just the backend URL.
 
 ## 8. Error handling and data honesty
 
 | Situation | Behaviour |
 |---|---|
 | No internet / DNS failure | "No Internet connection…" with *Retry* |
-| Server slow or 502/503/504 | mirror failover and retry rounds, then "took too long" |
+| Server slow or 502/503/504 | an error message with *Retry*; routing for cars also tries a fallback server |
 | 429 rate limit | "public service is busy, wait and retry" |
 | TLS failure | "Secure connection failed…" (distinct from no internet) |
 | No route for the mode | "No route… for the selected travel mode" (no pointless retry on another server) |
-| Some POI categories failed | results for the rest, plus a warning naming the failed categories |
+| Backend not running or no Geoapify key | the pitstop search fails with an error |
 | Detour table failed | estimated detours, labelled as such, plus a warning |
 | AI not configured, down or invalid | template explanations plus a warning; ranking unchanged |
 | Nothing within the limits | an empty state that suggests raising the limits |
@@ -227,18 +252,19 @@ Both survive app restarts; this was verified on the emulator.
 
 | Service | Used for | Policy notes and how the app complies |
 |---|---|---|
-| **OpenStreetMap data** (ODbL) | all place data | attribution "© OpenStreetMap contributors" is always shown on the map and in the planner |
-| **Nominatim** (nominatim.openstreetmap.org) | place search, reverse geocoding | [usage policy](https://operations.osmfoundation.org/policies/nominatim/): ≤1 request/s (the app throttles to 1.1 s with a mutex), identifying User-Agent, **search only on explicit submit (no autocomplete)**, viewbox bias |
-| **Overpass API** (public instances) | corridor POI search | shared, free; queries are bounded (`timeout:80`, `out … 400`, ≤2 concurrent) with back-off on 429/5xx |
-| **OSRM** (FOSSGIS `routing.openstreetmap.de`, demo `router.project-osrm.org`) | routes and detour tables | demo servers for light, non-commercial use: one route plus 2 table calls per search, User-Agent set |
+| **OpenStreetMap data** (ODbL) | map and place data | attribution "© OpenStreetMap contributors" is shown |
+| **Geoapify** (via own backend) | places along the route, type-ahead suggestions | free tier with a quota; key kept server-side; suggestions are debounced and rate-limited. Receives the route corridor, typed text and, for destination suggestions, the origin coordinates |
+| **Nominatim** (nominatim.openstreetmap.org) | place search, reverse geocoding | [usage policy](https://operations.osmfoundation.org/policies/nominatim/): ≤1 request/s (throttled to 1.1 s with a mutex), identifying User-Agent |
+| **OSRM** (FOSSGIS `routing.openstreetmap.de`, demo `router.project-osrm.org`) | routes and detour tables | demo servers for light, non-commercial use |
 | **OpenFreeMap** | vector map tiles and style | free, no key; attribution "© OpenFreeMap © OpenMapTiles" shown |
 | **MapLibre Native** (BSD-2) | map rendering | |
+| **Haze** | blur effect in the interface | |
 | **Google Play services Location** | Fused Location Provider | falls back to the platform LocationManager when unavailable |
 | **Conscrypt** (Apache-2.0) | TLS 1.3 on Android 7–9 | |
-| **Google Gemini API** (via own backend, default) | explanation text only | free tier; key kept server-side; free-tier prompts may be used by Google to improve products, so only place facts and the route summary are sent (no user location) |
+| **Google Gemini API** (via own backend, default) | explanation text only | free tier; free-tier prompts may be used by Google to improve products; only place facts and the trip summary are sent |
 | **Anthropic Claude API** (via own backend, optional) | explanation text only | key kept server-side; same minimal facts |
-| **Let's Encrypt ISRG Root X1/X2** (bundled in `res/raw`) | trust on Android 7.0, where these roots are missing | added via network security config, as recommended by Let's Encrypt |
+| **Vercel** (optional) | hosting the backend | keys set as project environment variables |
+| **Let's Encrypt ISRG Root X1/X2** (bundled in `res/raw`) | trust on Android 7.0, where these roots are missing | added via network security config |
 
 For production use or a large user base, the public demo instances should be replaced by self-hosted
-or commercial OSRM, Overpass and Nominatim instances. All endpoints are constants in the
-repositories, and the mirror list is a constructor parameter.
+or commercial services.
